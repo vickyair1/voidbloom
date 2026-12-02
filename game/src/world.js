@@ -22,6 +22,7 @@ export const EVENT_BOSS = 1024;
 export const EVENT_OVER = 2048;
 export const EVENT_ORB = 4096;
 export const EVENT_BOMB = 8192;
+export const EVENT_MILESTONE = 16384;
 
 export const PHASE_BANNER = 'banner';
 export const PHASE_FIGHT = 'fight';
@@ -57,6 +58,7 @@ export function createWorld(random) {
     enemies: [],
     pickups: [],
     particles: [],
+    rings: [],
     floaters: [],
     trails: [],
     score: 0,
@@ -80,6 +82,10 @@ export function createWorld(random) {
     bannerSub: '',
     bossRef: null,
     over: false,
+    overT: 0,
+    hitStop: 0,
+    milestoneText: '',
+    milestoneT: 0,
     demo: false,
   };
 
@@ -104,6 +110,7 @@ export function createWorld(random) {
     state.enemies.length = 0;
     state.pickups.length = 0;
     state.particles.length = 0;
+    state.rings.length = 0;
     state.floaters.length = 0;
     state.trails.length = 0;
     state.score = 0;
@@ -121,6 +128,10 @@ export function createWorld(random) {
     state.hurtFlash = 0;
     state.bossRef = null;
     state.over = false;
+    state.overT = 0;
+    state.hitStop = 0;
+    state.milestoneText = '';
+    state.milestoneT = 0;
     state.demo = false;
     startWave(1);
   }
@@ -214,15 +225,44 @@ export function createWorld(random) {
       state.particles.push({
         x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s,
         life: life * (0.5 + random() * 0.8), maxLife: life, color, size: size * (0.5 + random()),
+        petal: random() < 0.45, spin: (random() - 0.5) * 9, angle: a,
       });
     }
     if (state.particles.length > 900) state.particles.splice(0, state.particles.length - 900);
   }
 
+  /** An expanding shockwave ring: the visible punctuation of a kill. */
+  function ring(x, y, color, maxRadius, life = 0.38) {
+    state.rings.push({ x, y, color, radius: 6, maxRadius, life, maxLife: life });
+    if (state.rings.length > 40) state.rings.shift();
+  }
+
+  /** A slow petal confetti drift, used when a wave clears and the garden breathes. */
+  function petalDrift() {
+    const colors = ['#ff9de2', '#ffe97a', '#8ef7ff', '#5dffb0'];
+    for (let i = 0; i < 46; i += 1) {
+      state.particles.push({
+        x: range(random, FIELD.wall + 40, FIELD.width - FIELD.wall - 40),
+        y: range(random, FIELD.wall + 30, FIELD.height * 0.55),
+        vx: range(random, -36, 36), vy: range(random, 26, 84),
+        life: range(random, 1.1, 2.1), maxLife: 2.1,
+        color: pick(random, colors), size: range(random, 3, 5.4),
+        petal: true, spin: (random() - 0.5) * 6, angle: random() * TAU,
+      });
+    }
+  }
+
   function floater(x, y, text, color, size = 17) {
-    // Keep floating text out of the top HUD band, where it would sit under the score.
+    // Keep floating text out of the top HUD band, where it would sit under the score,
+    // and stagger it away from any neighbour so two gains never print on top of each other.
     const fx = clamp(x, FIELD.wall + 40, FIELD.width - FIELD.wall - 40);
-    const fy = clamp(y, 152, FIELD.height - FIELD.wall - 30);
+    let fy = clamp(y, 152, FIELD.height - FIELD.wall - 30);
+    for (const other of state.floaters) {
+      if (Math.abs(other.x - fx) < 100 && Math.abs(other.y - fy) < 34) {
+        fy = fy - 34 >= 152 ? fy - 34 : fy + 34;
+      }
+    }
+    fy = clamp(fy, 152, FIELD.height - FIELD.wall - 30);
     state.floaters.push({ x: fx, y: fy, text, color, size, life: 0.9, maxLife: 0.9 });
     if (state.floaters.length > 40) state.floaters.shift();
   }
@@ -235,9 +275,17 @@ export function createWorld(random) {
   }
 
   function bumpCombo(amount) {
+    const before = state.multiplier;
     state.combo += amount;
     state.comboT = COMBO.window;
     state.multiplier = Math.min(COMBO.maxMultiplier, 1 + Math.floor(state.combo / COMBO.perStep));
+    // Crossing ×4, ×6 or ×8 is a moment: name it on screen so the chain feels earned.
+    if (state.multiplier > before && (state.multiplier === 4 || state.multiplier === 6 || state.multiplier === 8)) {
+      state.milestoneText = state.multiplier === 8 ? 'FULL BLOOM ×8' : `BLOOMING ×${state.multiplier}`;
+      state.milestoneT = 1.15;
+      state.milestonePending = true;
+      ring(player.x, player.y, '#ffe97a', 86, 0.5);
+    }
   }
 
   function dropPickup(x, y) {
@@ -254,6 +302,8 @@ export function createWorld(random) {
     addScore(enemy.score, enemy.x, enemy.y - enemy.radius);
     burst(enemy.x, enemy.y, enemy.color, enemy.kind === 'boss' ? 90 : enemy.radius > 24 ? 34 : 16, enemy.kind === 'boss' ? 380 : 240, 0.55, 3.4);
     burst(enemy.x, enemy.y, '#ffffff', 6, 150, 0.3, 2.2);
+    ring(enemy.x, enemy.y, enemy.color, enemy.kind === 'boss' ? 190 : enemy.radius * 3.1);
+    if (enemy.kind === 'boss') ring(enemy.x, enemy.y, '#ffffff', 260, 0.6);
     dropPickup(enemy.x, enemy.y);
     if (enemy.kind === 'splitter') {
       for (let i = 0; i < 2; i += 1) {
@@ -266,6 +316,7 @@ export function createWorld(random) {
     if (enemy.kind === 'boss') {
       state.bossRef = null;
       state.shake = Math.max(state.shake, 16);
+      state.hitStop = Math.max(state.hitStop, 0.09);
       for (let i = 0; i < 5; i += 1) {
         state.pickups.push({ kind: 'seed', x: enemy.x + range(random, -60, 60), y: enemy.y + range(random, -60, 60), vx: range(random, -90, 90), vy: range(random, -90, 90), life: PICKUPS.seed.life, t: random() * TAU });
       }
@@ -273,6 +324,7 @@ export function createWorld(random) {
     } else if (enemy.radius > 24) {
       events.value |= EVENT_BIG_KILL;
       state.shake = Math.max(state.shake, 5);
+      state.hitStop = Math.max(state.hitStop, 0.04);
     } else {
       events.value |= EVENT_KILL;
     }
@@ -366,6 +418,8 @@ export function createWorld(random) {
       }
       if (state.bossRef) { state.bossRef.hp -= 30; state.bossRef.flash = 0.15; }
       state.orbs.length = 0;
+      ring(player.x, player.y, '#ffffff', 340, 0.55);
+      state.hitStop = Math.max(state.hitStop, 0.06);
     }
   }
 
@@ -546,6 +600,20 @@ export function createWorld(random) {
     state.time += dt;
     state.shake = Math.max(0, state.shake - dt * 30);
     state.hurtFlash = Math.max(0, state.hurtFlash - dt * 2.2);
+    state.milestoneT = Math.max(0, state.milestoneT - dt);
+    if (state.milestonePending) { state.milestonePending = false; events.value |= EVENT_MILESTONE; }
+    if (state.over) {
+      state.overT += dt;
+      // Once the panel is up, the field's floating text has said its piece.
+      if (state.overT > 0.55) state.floaters.length = 0;
+    }
+    // Hit-stop: a big kill briefly slows the fight while petals and rings keep flying,
+    // so the impact lands without the simulation ever leaving its fixed step.
+    let sdt = dt;
+    if (state.hitStop > 0) {
+      state.hitStop = Math.max(0, state.hitStop - dt);
+      sdt = dt * 0.12;
+    }
 
     if (state.comboT > 0) {
       state.comboT -= dt;
@@ -569,6 +637,7 @@ export function createWorld(random) {
         state.phase = PHASE_CLEAR;
         state.phaseT = WAVE.intermission;
         addScore(250 + state.wave * 50, FIELD.width / 2, FIELD.height / 2 - 60, `WAVE CLEAR +${Math.round((250 + state.wave * 50) * state.multiplier)}`);
+        petalDrift();
         state.pickups.push({ kind: pick(random, ['spread', 'rapid', 'shield', 'magnet']), x: FIELD.width / 2, y: FIELD.height / 2, vx: 0, vy: 0, life: 12, t: 0 });
       }
     } else if (state.phase === PHASE_CLEAR) {
@@ -576,19 +645,19 @@ export function createWorld(random) {
       if (state.phaseT <= 0) startWave(state.wave + 1);
     }
 
-    stepPlayer(dt, input, events);
+    stepPlayer(sdt, input, events);
 
     for (let i = state.enemies.length - 1; i >= 0; i -= 1) {
       const enemy = state.enemies[i];
-      stepEnemy(enemy, dt, events);
+      stepEnemy(enemy, sdt, events);
       if (enemy.hp <= 0 && state.enemies[i] === enemy) killEnemy(enemy, i, events);
     }
 
     for (let i = state.bullets.length - 1; i >= 0; i -= 1) {
       const b = state.bullets[i];
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      b.life -= dt;
+      b.x += b.vx * sdt;
+      b.y += b.vy * sdt;
+      b.life -= sdt;
       let spent = b.life <= 0 || b.x < FIELD.wall || b.x > FIELD.width - FIELD.wall || b.y < FIELD.wall || b.y > FIELD.height - FIELD.wall;
       if (!spent) {
         for (let j = state.enemies.length - 1; j >= 0; j -= 1) {
@@ -600,8 +669,8 @@ export function createWorld(random) {
             state.shotsHit += 1;
             e.hp -= 1;
             e.flash = 1;
-            e.x += b.vx * dt * 0.6;
-            e.y += b.vy * dt * 0.6;
+            e.x += b.vx * sdt * 0.6;
+            e.y += b.vy * sdt * 0.6;
             burst(b.x, b.y, e.color, 3, 140, 0.2, 2);
             if (e.hp <= 0) killEnemy(e, j, events);
             else events.value |= EVENT_HIT_ENEMY;
@@ -618,10 +687,10 @@ export function createWorld(random) {
       if (oi >= state.orbs.length) oi = state.orbs.length - 1; // hurtPlayer may have cleared orbs
       if (oi < 0) break;
       const o = state.orbs[oi];
-      o.t += dt;
-      o.x += o.vx * dt;
-      o.y += o.vy * dt;
-      o.life -= dt;
+      o.t += sdt;
+      o.x += o.vx * sdt;
+      o.y += o.vy * sdt;
+      o.life -= sdt;
       let spent = o.life <= 0 || o.x < FIELD.wall - 6 || o.x > FIELD.width - FIELD.wall + 6 || o.y < FIELD.wall - 6 || o.y > FIELD.height - FIELD.wall + 6;
       if (!spent && !player.dead) {
         const d2 = dist2(o.x, o.y, player.x, player.y);
@@ -642,19 +711,19 @@ export function createWorld(random) {
 
     for (let i = state.pickups.length - 1; i >= 0; i -= 1) {
       const p = state.pickups[i];
-      p.t += dt;
-      p.life -= dt;
+      p.t += sdt;
+      p.life -= sdt;
       const d2 = dist2(p.x, p.y, player.x, player.y);
       const magnetR = player.magnetT > 0 ? PICKUPS.magnetRadius : p.kind === 'seed' ? 64 : 0;
       if (!player.dead && d2 < magnetR * magnetR && d2 > 1) {
         const d = Math.sqrt(d2);
-        p.vx += ((player.x - p.x) / d) * PICKUPS.magnetSpeed * dt * 3;
-        p.vy += ((player.y - p.y) / d) * PICKUPS.magnetSpeed * dt * 3;
+        p.vx += ((player.x - p.x) / d) * PICKUPS.magnetSpeed * sdt * 3;
+        p.vy += ((player.y - p.y) / d) * PICKUPS.magnetSpeed * sdt * 3;
       }
-      p.vx *= Math.pow(0.02, dt);
-      p.vy *= Math.pow(0.02, dt);
-      p.x = clamp(p.x + p.vx * dt, FIELD.wall + 10, FIELD.width - FIELD.wall - 10);
-      p.y = clamp(p.y + p.vy * dt, FIELD.wall + 10, FIELD.height - FIELD.wall - 10);
+      p.vx *= Math.pow(0.02, sdt);
+      p.vy *= Math.pow(0.02, sdt);
+      p.x = clamp(p.x + p.vx * sdt, FIELD.wall + 10, FIELD.width - FIELD.wall - 10);
+      p.y = clamp(p.y + p.vy * sdt, FIELD.wall + 10, FIELD.height - FIELD.wall - 10);
       if (!player.dead && d2 < (player.radius + 16) ** 2) {
         applyPickup(p, events);
         state.pickups.splice(i, 1);
@@ -670,7 +739,15 @@ export function createWorld(random) {
       p.y += p.vy * dt;
       p.vx *= Math.pow(0.01, dt);
       p.vy *= Math.pow(0.01, dt);
+      if (p.petal) p.angle += p.spin * dt;
       if (p.life <= 0) state.particles.splice(i, 1);
+    }
+    for (let i = state.rings.length - 1; i >= 0; i -= 1) {
+      const r = state.rings[i];
+      r.life -= dt;
+      const k = 1 - Math.max(0, r.life / r.maxLife);
+      r.radius = 6 + (r.maxRadius - 6) * (1 - (1 - k) * (1 - k));
+      if (r.life <= 0) state.rings.splice(i, 1);
     }
     for (let i = state.floaters.length - 1; i >= 0; i -= 1) {
       const f = state.floaters[i];

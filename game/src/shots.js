@@ -146,9 +146,16 @@ function richestFrame(world, seconds, scoreFrame, prepare) {
     if (s > bestScore) { bestScore = s; bestStep = i; }
     // A safety net: if no frame passes the strict tests, the busiest frame still wins
     // over the empty opening banner.
-    const fb = world.state.enemies.length * 3 + world.state.bullets.length
-      + world.state.orbs.length * 2 + world.state.multiplier * 2;
-    if (world.state.wave >= 2 && fb > fallbackScore) { fallbackScore = fb; fallbackStep = i; }
+    const st = world.state;
+    const near = st.enemies.filter((e) => Math.hypot(e.x - st.player.x, e.y - st.player.y) < 440).length;
+    // Even the fallback keeps the score block clean: no thorn or orb behind the digits.
+    const scoreCrowded = st.enemies.some((e) => e.x > 440 && e.x < 840 && e.y < 190)
+      || st.orbs.some((o) => o.x > 470 && o.x < 810 && o.y < 145)
+      || st.bullets.some((b) => b.x > 460 && b.x < 820 && b.y < 150);
+    const fb = st.enemies.length * 3 + near * 4 + st.bullets.length
+      + st.orbs.length * 2 + st.multiplier * 2 + st.particles.length * 0.2 + st.rings.length * 5
+      - (scoreCrowded ? 60 : 0);
+    if (world.state.wave >= 2 && st.enemies.length >= 5 && fb > fallbackScore) { fallbackScore = fb; fallbackStep = i; }
   }
   if (bestScore < 0) bestStep = fallbackStep;
   world.resetToStart();
@@ -168,25 +175,54 @@ export function stageShot(name, world) {
     // ship fighting from the middle of the arena, clear of the HUD band.
     richestFrame(world, PLAY_SECONDS, (s) => {
       if (s.wave < 3 || s.wave >= 5 || s.player.lives < 3) return -1;
-      if (s.bullets.length < 8 || s.enemies.length < 7 || s.multiplier < 3) return -1;
-      if (s.pickups.length < 2) return -1;
+      if (s.bullets.length < 8 || s.enemies.length < 8 || s.multiplier < 3) return -1;
+      // The cover must catch the fight mid-burst: petal sparks or a kill ring in flight,
+      // a power-up letter on the field, and seeds waiting to be harvested.
+      if (s.particles.length < 14 && s.rings.length < 1) return -1;
+      if (s.bullets.length < 6) return -1;
+      if (!s.pickups.some((pk) => pk.kind !== 'seed')) return -1;
+      if (s.pickups.filter((pk) => pk.kind === 'seed').length < 2) return -1;
       const p = s.player;
       if (p.x < 220 || p.x > FIELD.width - 220 || p.y < 210 || p.y > FIELD.height - 120) return -1;
       let central = 0;
+      let lower = 0;
+      let action = 0;
+      let wallHuggers = 0;
       let spitters = 0;
       const quadrants = new Set();
       const kinds = new Set();
       for (const e of s.enemies) {
         if (e.y > 150 && e.y < FIELD.height - 60 && e.x > 60 && e.x < FIELD.width - 60) central += 1;
-        if (e.x > 470 && e.x < 810 && e.y < 150) return -1; // nothing crowds the score block
+        if (e.y > FIELD.height / 2) lower += 1;
+        // The cover reads when the fight surrounds the ship, not when thorns hug the walls.
+        if (Math.hypot(e.x - p.x, e.y - p.y) < 440) action += 1;
+        if (e.x < 95 || e.x > FIELD.width - 95 || e.y < 175 || e.y > FIELD.height - 70) wallHuggers += 1;
+        if (e.x > 440 && e.x < 840 && e.y < 190) return -1; // nothing crowds score or combo bar
         if (e.kind === 'spitter') spitters += 1;
         quadrants.add(`${e.x < FIELD.width / 2 ? 0 : 1}${e.y < FIELD.height / 2 ? 0 : 1}`);
         kinds.add(e.kind);
       }
       if (s.orbs.length < 1 && spitters === 0) return -1;
+      if (kinds.size < 4 || quadrants.size < 3) return -1;
+      // The fight must fill the garden, not camp one corner: enemies in the lower half
+      // too, and the ship fighting from the middle band of the arena.
+      if (central < 6 || lower < 2) return -1;
+      if (p.y < 230 || p.y > 540) return -1;
+      if (action < 3 || wallHuggers > 2) return -1;
+      for (const b of s.bullets) {
+        if (b.x > 460 && b.x < 820 && b.y < 150) return -1; // no fire across the score digits
+      }
+      for (const o of s.orbs) {
+        if (o.x > 470 && o.x < 810 && o.y < 145) return -1; // nor an orb behind them
+      }
       const centrality = 1 - Math.min(1, Math.hypot(p.x - FIELD.width / 2, p.y - FIELD.height / 2) / 520);
-      return central * 7 + quadrants.size * 12 + kinds.size * 4 + centrality * 14
-        + s.orbs.length * 5 + s.bullets.length * 1.2 + s.particles.length * 0.15
+      const powered = (p.spreadT > 0 ? 9 : 0) + (p.magnetT > 0 ? 5 : 0) + (p.shield ? 4 : 0);
+      const dashing = s.trails.length > 2 ? 8 : 0;
+      const milestone = s.milestoneT > 0 ? 10 : 0;
+      return central * 7 + quadrants.size * 12 + kinds.size * 6 + centrality * 14
+        + action * 11 - wallHuggers * 6
+        + s.orbs.length * 5 + s.bullets.length * 1.2 + s.particles.length * 0.35
+        + s.rings.length * 7 + powered + dashing + milestone
         + s.multiplier * 6 + Math.min(s.pickups.length, 10) * 1.5;
     });
     return { screen: state.over ? SCREEN_OVER : SCREEN_PLAY, best: state.score };
@@ -205,13 +241,18 @@ export function stageShot(name, world) {
       const boss = s.bossRef;
       // The whole Thornmother in frame, clear of her own health bar, with an orb ring
       // in flight and the ship at a readable fighting distance.
-      if (boss.x < 180 || boss.x > FIELD.width - 180 || boss.y < 240 || boss.y > FIELD.height - 140) return -1;
+      if (boss.x < 200 || boss.x > FIELD.width - 200 || boss.y < 275 || boss.y > FIELD.height - 150) return -1;
       if (s.orbs.length < 10 || s.bullets.length < 3) return -1;
       const gap = Math.hypot(s.player.x - boss.x, s.player.y - boss.y);
-      if (gap < 170) return -1;
+      if (gap < 180 || gap > 470) return -1;
+      if (s.player.y < 200) return -1;
       const centrality = 1 - Math.min(1, Math.hypot(boss.x - FIELD.width / 2, boss.y - FIELD.height / 2) / 560);
+      // Prefer the telegraph: the charge lane on the floor is the boss fight in one image.
+      const telegraph = boss.chargeState === 1 ? 44 : 0;
+      const escort = s.enemies.length >= 3 ? 8 : 0;
       return s.orbs.length * 2.5 + s.enemies.length * 2 + s.multiplier * 5
-        + s.bullets.length * 1.5 + s.particles.length * 0.1 + centrality * 10;
+        + s.bullets.length * 1.5 + s.particles.length * 0.15 + centrality * 10
+        + telegraph + escort + s.rings.length * 4;
     }, prepare);
     return { screen: state.over ? SCREEN_OVER : SCREEN_PLAY, best: state.score };
   }
@@ -220,12 +261,23 @@ export function stageShot(name, world) {
       world.step(STEP, carelessPilot(state), false);
       if (state.over) break;
     }
-    // Let the final explosion settle for a breath before the panel is judged.
-    for (let i = 0; i < 0.7 / STEP; i += 1) world.step(STEP, carelessPilot(state), false);
+    // Let the final explosion settle for a breath before the panel is judged, so the
+    // frame behind the panel is a quiet garden, not a half-finished burst.
+    for (let i = 0; i < 1.4 / STEP; i += 1) world.step(STEP, carelessPilot(state), false);
     return { screen: SCREEN_OVER, best: state.score };
   }
+  // Title: run the attract demo until the garden behind the wordmark is clean — no ship,
+  // thorn or floating score crossing the letters — then hold that frame.
+  const titleClear = (s) => {
+    const inWordmark = (x, y) => x > 310 && x < 970 && y > 85 && y < 245;
+    if (inWordmark(s.player.x, s.player.y)) return false;
+    if (s.enemies.some((e) => inWordmark(e.x, e.y))) return false;
+    if (s.floaters.some((f) => inWordmark(f.x, f.y))) return false;
+    return s.enemies.length >= 2;
+  };
   for (let i = 0; i < TITLE_SECONDS / STEP; i += 1) {
     world.step(STEP, autopilot(state, 1), true);
+    if (i > 4 / STEP && titleClear(state)) break;
   }
   return { screen: SCREEN_TITLE, best: 0 };
 }

@@ -113,6 +113,23 @@ export function createRenderer(canvas) {
         ctx.fill();
       }
     }
+    // Drifting petals on the void wind: the garden is alive even between waves.
+    for (let i = 0; i < 26; i += 1) {
+      const seedX = ((i * 173) % 1200) + 40;
+      const drift = (state.time * (9 + (i % 5) * 3) + i * 97) % (FIELD.height + 60);
+      const x = seedX + Math.sin(state.time * 0.7 + i * 1.7) * 22;
+      const y = -30 + drift;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(state.time * 0.6 + i);
+      ctx.globalAlpha = 0.16 + 0.1 * Math.sin(state.time + i * 2.3);
+      ctx.fillStyle = i % 3 === 0 ? '#ffe97a' : '#ff9de2';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 7, 3.4, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
     // Arena wall: a glowing violet frame the whole fight stays inside.
     ctx.strokeStyle = PALETTE.wall;
     ctx.lineWidth = 10;
@@ -178,8 +195,8 @@ export function createRenderer(canvas) {
     ctx.closePath();
     ctx.fill();
     ctx.restore();
-    glowCircle(p.x, p.y, 34, PALETTE.player, 0.13);
-    drawShipShape(p.x, p.y, p.angle, 1.14, PALETTE.player, PALETTE.playerCore);
+    glowCircle(p.x, p.y, 42, PALETTE.player, 0.16);
+    drawShipShape(p.x, p.y, p.angle, 1.3, PALETTE.player, PALETTE.playerCore);
     if (p.muzzle > 0) {
       const mx = p.x + Math.cos(p.angle) * 24;
       const my = p.y + Math.sin(p.angle) * 24;
@@ -214,6 +231,24 @@ export function createRenderer(canvas) {
       ctx.globalAlpha = 1;
     }
     glowCircle(0, 0, r * 1.7, e.color, 0.12);
+    // Every thorn wears its thorns: short spikes around the body so each kind reads as a
+    // garden enemy at contact-sheet size, not as a plain geometric token.
+    if (e.kind !== 'boss') {
+      ctx.save();
+      ctx.rotate(e.t * 1.3);
+      ctx.fillStyle = body;
+      const spikes = e.kind === 'mite' ? 5 : 8;
+      for (let i = 0; i < spikes; i += 1) {
+        ctx.rotate(TAU / spikes);
+        ctx.beginPath();
+        ctx.moveTo(r * 0.72, -3.4);
+        ctx.lineTo(r * 1.28, 0);
+        ctx.lineTo(r * 0.72, 3.4);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
     if (e.kind === 'drifter') {
       ctx.rotate(facing);
       ctx.fillStyle = body;
@@ -319,6 +354,27 @@ export function createRenderer(canvas) {
 
   function drawBoss(e, r, body, facing) {
     const telegraph = e.chargeState === 1;
+    // The charge lane: while she telegraphs, the garden floor shows exactly where the
+    // lunge will land, so dodging it is a decision, never a guess.
+    if (telegraph || e.chargeState === 2) {
+      const laneAngle = Math.atan2(e.chargeY, e.chargeX);
+      ctx.save();
+      ctx.rotate(laneAngle);
+      const laneAlpha = telegraph ? 0.16 + 0.1 * Math.sin(e.t * 18) : 0.08;
+      ctx.fillStyle = `rgba(255,61,94,${laneAlpha})`;
+      ctx.fillRect(r * 0.6, -r * 0.85, 560, r * 1.7);
+      ctx.strokeStyle = `rgba(255,143,168,${telegraph ? 0.55 : 0.25})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([14, 10]);
+      ctx.beginPath();
+      ctx.moveTo(r * 0.6, -r * 0.85);
+      ctx.lineTo(r * 0.6 + 560, -r * 0.85);
+      ctx.moveTo(r * 0.6, r * 0.85);
+      ctx.lineTo(r * 0.6 + 560, r * 0.85);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
     const shudder = telegraph ? Math.sin(e.t * 60) * 3 : 0;
     ctx.translate(shudder, 0);
     // Thorn ring: twelve rotating spikes around a blooming core.
@@ -404,25 +460,43 @@ export function createRenderer(canvas) {
   }
 
   function drawBullets(state) {
+    // Player fire is petal-shaped: bright cyan teardrops that can never be mistaken for
+    // the round magenta orbs the thorns answer with.
     for (const b of state.bullets) {
+      const angle = Math.atan2(b.vy, b.vx);
       ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(94,234,255,0.4)';
-      ctx.lineWidth = 9;
+      ctx.strokeStyle = 'rgba(94,234,255,0.28)';
+      ctx.lineWidth = 5;
       ctx.beginPath();
-      ctx.moveTo(b.x - b.vx * 0.03, b.y - b.vy * 0.03);
+      ctx.moveTo(b.x - b.vx * 0.016, b.y - b.vy * 0.016);
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4;
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(angle);
+      ctx.fillStyle = '#aefcff';
       ctx.beginPath();
-      ctx.moveTo(b.x - b.vx * 0.022, b.y - b.vy * 0.022);
-      ctx.lineTo(b.x, b.y);
-      ctx.stroke();
-      glowCircle(b.x, b.y, 6, '#ffffff', 0.85);
+      ctx.moveTo(14, 0);
+      ctx.quadraticCurveTo(3, -7, -10, -3);
+      ctx.quadraticCurveTo(-13, 0, -10, 3);
+      ctx.quadraticCurveTo(3, 7, 14, 0);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(4, 0, 7, 2.8, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+      glowCircle(b.x, b.y, 9, '#aefcff', 0.55);
     }
     for (const o of state.orbs) {
       const pulse = 1 + Math.sin(o.t * 9) * 0.18;
-      glowCircle(o.x, o.y, 20 * pulse, PALETTE.orb, 0.28);
+      glowCircle(o.x, o.y, 22 * pulse, PALETTE.orb, 0.3);
+      // A thin danger ring marks the orb's true reach, so a graze reads as a choice.
+      ctx.strokeStyle = 'rgba(255,77,210,0.5)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, (o.radius + 7) * pulse, 0, TAU);
+      ctx.stroke();
       ctx.fillStyle = PALETTE.orb;
       ctx.beginPath();
       ctx.arc(o.x, o.y, o.radius * pulse, 0, TAU);
@@ -435,16 +509,38 @@ export function createRenderer(canvas) {
   }
 
   function drawParticles(state) {
+    // Kill rings first, under the sparks: expanding shockwaves in the victim's colour.
+    for (const r of state.rings) {
+      const k = Math.max(0, r.life / r.maxLife);
+      ctx.globalAlpha = k * 0.75;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = 1 + 4 * k;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.radius, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
     for (const p of state.particles) {
       ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
       ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size, 0, TAU);
-      ctx.fill();
+      if (p.petal) {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.angle);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.size * 1.7, p.size * 0.8, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      } else {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, TAU);
+        ctx.fill();
+      }
     }
     ctx.globalAlpha = 1;
     ctx.textAlign = 'center';
-    for (const f of state.floaters) {
+    // On the game-over screen the panel speaks; the field's text stays silent.
+    for (const f of state.over ? [] : state.floaters) {
       ctx.globalAlpha = Math.min(1, (f.life / f.maxLife) * 1.6);
       ctx.font = `bold ${f.size}px ${FONT}`;
       ctx.fillStyle = '#0a0618';
@@ -478,9 +574,11 @@ export function createRenderer(canvas) {
     ctx.font = `15px ${FONT}`;
     ctx.fillStyle = PALETTE.muted;
     ctx.fillText(`BEST ${Math.max(best, state.score)}`, FIELD.width / 2, 76);
-    // Combo multiplier and its draining chain bar, under the score.
+    // Combo multiplier and its draining chain bar, under the score. The bar turns amber,
+    // then red, as the chain is about to break — the warning a score-chaser plays by.
     if (!state.over && (state.multiplier > 1 || state.combo > 0)) {
-      ctx.font = `bold 26px ${FONT_DISPLAY}`;
+      const pop = state.milestoneT > 0.85 ? 1 + (state.milestoneT - 0.85) * 0.9 : 1;
+      ctx.font = `bold ${Math.round(26 * pop)}px ${FONT_DISPLAY}`;
       ctx.fillStyle = 'rgba(6,3,18,0.9)';
       ctx.fillText(`×${state.multiplier} COMBO`, FIELD.width / 2 + 2, 100);
       ctx.fillStyle = state.multiplier >= 5 ? '#ffe45d' : '#5dffb0';
@@ -488,8 +586,19 @@ export function createRenderer(canvas) {
       const w = 190;
       ctx.fillStyle = 'rgba(255,255,255,0.16)';
       ctx.fillRect(FIELD.width / 2 - w / 2, 130, w, 6);
-      ctx.fillStyle = '#5dffb0';
+      ctx.fillStyle = state.comboT < 0.8 ? '#ff3d5e' : state.comboT < 1.6 ? '#ffb35d' : '#5dffb0';
       ctx.fillRect(FIELD.width / 2 - w / 2, 130, w * Math.max(0, state.comboT / 3.2), 6);
+    }
+    // Combo milestone: a brief centre-screen bloom announcement.
+    if (!state.over && state.milestoneT > 0) {
+      const a = Math.min(1, state.milestoneT / 0.35, (1.15 - state.milestoneT) / 0.15 + 0.3);
+      ctx.globalAlpha = Math.max(0, Math.min(1, a));
+      ctx.font = `bold 40px ${FONT_DISPLAY}`;
+      ctx.fillStyle = '#0a0618';
+      ctx.fillText(state.milestoneText, FIELD.width / 2 + 3, FIELD.height / 2 - 168 + 3);
+      ctx.fillStyle = '#ffe97a';
+      ctx.fillText(state.milestoneText, FIELD.width / 2, FIELD.height / 2 - 168);
+      ctx.globalAlpha = 1;
     }
     // Wave number, top-left.
     ctx.textAlign = 'left';
@@ -515,8 +624,8 @@ export function createRenderer(canvas) {
       ctx.font = `bold 14px ${FONT}`;
       ctx.fillText('SHIELD UP', FIELD.width - FIELD.wall - 12, 66);
     }
-    // Boss health bar across the top under the score.
-    if (state.bossRef && state.bossRef.hp > 0) {
+    // Boss health bar across the top under the score (never behind the game-over panel).
+    if (!state.over && state.bossRef && state.bossRef.hp > 0) {
       const boss = state.bossRef;
       const w = 520;
       const x = FIELD.width / 2 - w / 2;
@@ -552,7 +661,7 @@ export function createRenderer(canvas) {
       row += 1;
     }
     // Wave banner, centre screen.
-    if (state.phase === PHASE_BANNER && state.phaseT > 0) {
+    if (!state.over && state.phase === PHASE_BANNER && state.phaseT > 0) {
       const a = Math.min(1, state.phaseT / 0.5, (2 - state.phaseT) / 0.3 + 0.2);
       ctx.globalAlpha = Math.max(0, Math.min(1, a));
       ctx.textAlign = 'center';
@@ -566,11 +675,28 @@ export function createRenderer(canvas) {
       ctx.fillText(state.bannerSub, FIELD.width / 2, FIELD.height / 2 - 22);
       ctx.globalAlpha = 1;
     }
-    if (state.phase === PHASE_CLEAR) {
+    if (state.phase === PHASE_CLEAR && !state.over) {
       ctx.textAlign = 'center';
       ctx.font = `bold 34px ${FONT_DISPLAY}`;
       ctx.fillStyle = '#5dffb0';
       ctx.fillText('WAVE CLEAR', FIELD.width / 2, FIELD.height / 2 - 80);
+    }
+    // First-wave onboarding: one quiet line of controls that fades as the fight begins,
+    // so a first-time player is flying and firing inside five seconds.
+    if (!state.demo && state.wave === 1 && state.time < 9 && !state.over) {
+      const a = state.time < 7 ? 0.92 : Math.max(0, 0.92 - (state.time - 7) * 0.46);
+      ctx.globalAlpha = a;
+      ctx.textAlign = 'center';
+      ctx.font = `bold 17px ${FONT}`;
+      const hint = 'WASD fly · mouse aim · hold CLICK to fire · SHIFT dash · graze orbs for bonus';
+      const hw = ctx.measureText(hint).width + 36;
+      ctx.fillStyle = 'rgba(6,3,18,0.72)';
+      ctx.beginPath();
+      ctx.roundRect(FIELD.width / 2 - hw / 2, FIELD.height - FIELD.wall - 52, hw, 34, 10);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.text;
+      ctx.fillText(hint, FIELD.width / 2, FIELD.height - FIELD.wall - 44);
+      ctx.globalAlpha = 1;
     }
     // Hurt flash and a low-life heartbeat vignette.
     if (state.hurtFlash > 0) {
@@ -667,7 +793,7 @@ export function createRenderer(canvas) {
   }
 
   function drawGameOver(state, best) {
-    ctx.fillStyle = 'rgba(6,3,18,0.55)';
+    ctx.fillStyle = 'rgba(6,3,18,0.74)';
     ctx.fillRect(0, 0, FIELD.width, FIELD.height);
     panel(FIELD.width / 2 - 320, 120, 640, 470);
     ctx.textAlign = 'center';

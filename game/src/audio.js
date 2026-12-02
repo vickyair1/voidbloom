@@ -19,6 +19,7 @@ export const SOUND = {
   OVER: 'over',
   START: 'start',
   ORB: 'orb',
+  MILESTONE: 'milestone',
 };
 
 function readMuted() {
@@ -153,6 +154,13 @@ export function createAudio() {
         break;
       case SOUND.ORB:
         tone(240, 180, 0.12, 'sine', 0.05);
+        break;
+      case SOUND.MILESTONE:
+        // A rising bloom arpeggio for a combo milestone (×4, ×6, ×8).
+        tone(784, 784, 0.09, 'triangle', 0.12);
+        tone(1046, 1046, 0.09, 'triangle', 0.12, 0.07);
+        tone(1318, 1318, 0.09, 'triangle', 0.12, 0.14);
+        tone(1568, 2093, 0.22, 'sine', 0.13, 0.21);
         break;
       default:
         break;

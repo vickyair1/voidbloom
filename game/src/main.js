@@ -10,7 +10,7 @@ import { BEST_KEY, STEP } from './config.js';
 import { createRandom } from './random.js';
 import {
   createWorld, EVENT_BIG_KILL, EVENT_BOMB, EVENT_BOSS, EVENT_DASH, EVENT_GRAZE, EVENT_HIT_ENEMY,
-  EVENT_HURT, EVENT_KILL, EVENT_ORB, EVENT_OVER, EVENT_POWERUP, EVENT_SEED, EVENT_SHOOT, EVENT_WAVE,
+  EVENT_HURT, EVENT_KILL, EVENT_MILESTONE, EVENT_ORB, EVENT_OVER, EVENT_POWERUP, EVENT_SEED, EVENT_SHOOT, EVENT_WAVE,
 } from './world.js';
 import { ACTION_CONFIRM, ACTION_MUTE, ACTION_PAUSE, createInput } from './input.js';
 import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
@@ -61,6 +61,7 @@ function playEvents(events) {
   if (events & EVENT_WAVE) audio.play(SOUND.WAVE);
   if (events & EVENT_BOSS) audio.play(SOUND.BOSS);
   if (events & EVENT_OVER) audio.play(SOUND.OVER);
+  if (events & EVENT_MILESTONE) audio.play(SOUND.MILESTONE);
 }
 
 function runShot(name) {
@@ -145,6 +146,7 @@ function runGame() {
       const lives = world.state.player.lives;
       announce(lives === 1 ? 'Hit. One life left.' : `Hit. ${lives} lives left.`);
     } else if (events & EVENT_BOSS) announce(`Wave ${world.state.wave}. The Thornmother has come.`);
+    else if (events & EVENT_MILESTONE) announce(`Combo times ${world.state.multiplier}.`);
     else if (events & EVENT_WAVE) announce(`Wave ${world.state.wave}.`);
   }
 
